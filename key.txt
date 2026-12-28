@@ -1,0 +1,3 @@
+sqd-2026-rainbow
+sqd-public-trial
+kmk-test-key
