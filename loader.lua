@@ -1,71 +1,103 @@
--- Squid Project key gate + auto-loader (encrypted payload).
---   loadstring(game:HttpGet("https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/loader.lua"))()
+-- squid project loader
+-- key gate -> decrypt -> run
 
-local LINK_URL   = "LINK_URL   = "https://link-center.net/11327754/kORfjqB6q9fI""
-local KEYS_URL   = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/keys.txt"
-local SCRIPT_URL = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/script.enc"
-local PASSPHRASE = "rainbow-squid-2026-kmk-x9z4q7w2e5r8t1y6u3i0o9p8-aa"
-local KEY_FILE   = "squid_project_key.txt"
-local CACHE_HRS  = 24
+local LINK_URL    = "https://link-center.net/11327754/kORfjqB6q9fI"
+local KEYS_URL    = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/keys.txt"
+local SCRIPT_URL  = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/script.enc"
+local PASSPHRASE  = "rainbow-squid-2026-kmk-x9z4q7w2e5r8t1y6u3i0o9p8-aa"
+local KEY_FILE    = "squid_project_key.txt"
+local CACHE_HRS   = 24
 
-local Players    = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local lp = Players.LocalPlayer
+local Players       = game:GetService("Players")
+local TweenService  = game:GetService("TweenService")
+local HttpService   = game:GetService("HttpService")
+local CoreGui       = game:GetService("CoreGui")
+local LocalPlayer   = Players.LocalPlayer
+
+local function log(msg)
+    print("[squid] " .. tostring(msg))
+end
 
 local function httpGet(url)
-    local ok, body = pcall(game.HttpGet, game, url)
-    if ok and type(body) == "string" and #body > 0 then return body end
-    local rq = request or http_request or (syn and syn.request)
-    if rq then
-        local ok2, r = pcall(rq, { Url = url, Method = "GET" })
-        if ok2 and type(r) == "table" and type(r.Body) == "string" and #r.Body > 0 then return r.Body end
+    local ok, res = pcall(function() return game:HttpGet(url) end)
+    if ok and res and #res > 0 then return res end
+
+    local requester = (syn and syn.request) or http_request or request
+    if requester then
+        local ok2, resp = pcall(requester, { Url = url, Method = "GET" })
+        if ok2 and resp and resp.Body and #resp.Body > 0 then
+            return resp.Body
+        end
     end
     return nil
 end
 
+local function trim(s)
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 local function savedKey()
     if not (isfile and isfile(KEY_FILE)) then return nil end
-    local ok, raw = pcall(readfile, KEY_FILE)
-    if not ok or type(raw) ~= "string" then return nil end
-    local ts, key = raw:match("^(%d+)|(.+)$")
-    ts = tonumber(ts)
-    if not ts or not key or os.time() - ts > CACHE_HRS * 3600 then return nil end
-    return key
+    local raw = readfile(KEY_FILE)
+    local sep = raw:find("|", 1, true)
+    if not sep then return nil end
+    local ts  = tonumber(raw:sub(1, sep - 1)) or 0
+    local key = raw:sub(sep + 1)
+    if os.time() - ts > CACHE_HRS * 3600 then return nil end
+    return trim(key)
 end
-local function storeKey(key) pcall(function() writefile(KEY_FILE, os.time() .. "|" .. key) end) end
+
+local function cacheKey(key)
+    if writefile then
+        pcall(writefile, KEY_FILE, tostring(os.time()) .. "|" .. key)
+    end
+end
 
 local function validateKey(key)
-    if not key or key == "" then return false, "no key entered" end
-    local list = httpGet(KEYS_URL)
-    if not list then return false, "key server unreachable" end
-    key = key:gsub("%s+", "")
-    for line in list:gmatch("[^\r\n]+") do
-        if line:gsub("%s+", "") == key then return true end
+    local body = httpGet(KEYS_URL)
+    if not body then return false, "keys fetch failed" end
+    key = trim(key)
+    if key == "" then return false, "empty key" end
+    for line in body:gmatch("[^\r\n]+") do
+        if trim(line) == key then return true end
     end
     return false, "invalid key"
 end
 
-local B64I = {}; do local B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    for i = 1, #B do B64I[B:sub(i, i)] = i - 1 end end
+local B64CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64MAP = {}
+for i = 1, #B64CHARS do B64MAP[B64CHARS:sub(i, i)] = i - 1 end
+
 local function b64dec(s)
-    s = s:gsub("[^%w%+/=]", "")
+    s = s:gsub("[^%w%+%/%=]", "")
     local pad = 0
     if s:sub(-2) == "==" then pad = 2 elseif s:sub(-1) == "=" then pad = 1 end
-    s = s:gsub("=", "A")
+    s = s:gsub("=", "")
     local out = {}
     for i = 1, #s, 4 do
-        local a, b, c, d = B64I[s:sub(i, i)], B64I[s:sub(i+1, i+1)], B64I[s:sub(i+2, i+2)], B64I[s:sub(i+3, i+3)]
-        local n = a * 262144 + b * 4096 + c * 64 + d
-        out[#out + 1] = string.char(math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256)
+        local c1 = B64MAP[s:sub(i, i)]     or 0
+        local c2 = B64MAP[s:sub(i + 1, i + 1)] or 0
+        local c3 = B64MAP[s:sub(i + 2, i + 2)] or 0
+        local c4 = B64MAP[s:sub(i + 3, i + 3)] or 0
+        local n  = c1 * 262144 + c2 * 4096 + c3 * 64 + c4
+        out[#out + 1] = string.char(math.floor(n / 65536) % 256)
+        out[#out + 1] = string.char(math.floor(n / 256)   % 256)
+        out[#out + 1] = string.char(n % 256)
     end
-    local r = table.concat(out)
-    return r:sub(1, #r - pad)
+    local joined = table.concat(out)
+    if pad > 0 then joined = joined:sub(1, #joined - pad) end
+    return joined
 end
 
 local function keyStream(seed, n)
-    local out, a, b, c, d = table.create(n), 0, 0, 0, 0
-    for i = 1, #seed do a = (a * 131 + string.byte(seed, i)) % 0x100000000 end
-    b, c, d = (a * 1664525 + 1013904223) % 0x100000000, (a * 22695477 + 1) % 0x100000000, (a * 214013 + 2531011) % 0x100000000
+    local out = table.create(n)
+    local a, b, c, d = 0, 0, 0, 0
+    for i = 1, #seed do
+        a = (a * 131 + string.byte(seed, i)) % 0x100000000
+    end
+    b = (a * 1664525 + 1013904223) % 0x100000000
+    c = (a * 22695477 + 1) % 0x100000000
+    d = (a * 214013 + 2531011) % 0x100000000
     for i = 1, n do
         a = (a * 1103515245 + 12345 + b) % 0x100000000
         b = (b * 1664525 + 1013904223 + c) % 0x100000000
@@ -77,103 +109,228 @@ local function keyStream(seed, n)
 end
 
 local function decrypt(blob)
-    local size = tonumber(blob:match("^v1|(%d+)|"))
-    local body = blob:match("^v1|%d+|(.+)$")
-    if not size or not body then return nil end
+    local header, body = blob:match("^(v1)|(%d+)|(.+)$"), nil
+    local ver, srcLen, payload = blob:match("^(v1)|(%d+)|(.+)$")
+    if ver ~= "v1" then return nil, "bad header" end
+    srcLen = tonumber(srcLen) or 0
     local parts = {}
-    for p in body:gmatch("[^.]+") do parts[#parts + 1] = b64dec(p) end
-    local cipher = table.concat(parts):sub(1, size)
-    local ks = keyStream(PASSPHRASE, #cipher)
-    local out = table.create(#cipher)
-    for i = 1, #cipher do out[i] = string.char(bit32.bxor(string.byte(cipher, i), ks[i])) end
-    return table.concat(out)
+    for chunk in payload:gmatch("[^%.]+") do
+        parts[#parts + 1] = b64dec(chunk)
+    end
+    local cipher = table.concat(parts)
+    if #cipher < srcLen then return nil, "truncated cipher" end
+    cipher = cipher:sub(1, srcLen)
+    local ks = keyStream(PASSPHRASE, srcLen)
+    local plain = table.create(srcLen)
+    for i = 1, srcLen do
+        plain[i] = string.char(bit32.bxor(string.byte(cipher, i), ks[i]))
+    end
+    return table.concat(plain)
 end
 
 local function runScript()
     local blob = httpGet(SCRIPT_URL)
-    if not blob then warn("[squid] could not fetch script"); return end
-    local src = decrypt(blob)
-    if not src then warn("[squid] decrypt failed - passphrase mismatch?"); return end
+    if not blob then log("script fetch failed"); return end
+    local src, err = decrypt(blob)
+    if not src then log("decrypt failed - " .. tostring(err)); return end
     local fn, cerr = loadstring(src)
-    if not fn then warn("[squid] compile failed: " .. tostring(cerr)); return end
+    if not fn then log("compile failed: " .. tostring(cerr)); return end
     local ok, rerr = pcall(fn)
-    if not ok then warn("[squid] runtime: " .. tostring(rerr)) end
+    if not ok then log("runtime error: " .. tostring(rerr)) end
 end
 
-local function askKey()
-    local result, done
+local ACCENT = Color3.fromRGB(255, 72, 120)
+local BG     = Color3.fromRGB(18, 18, 22)
+local CARD   = Color3.fromRGB(26, 26, 32)
+local TEXT   = Color3.fromRGB(235, 235, 240)
+local MUTED  = Color3.fromRGB(150, 150, 160)
+
+local function newCorner(radius, parent)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = parent
+    return c
+end
+
+local function newStroke(color, thickness, parent)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thickness
+    s.Transparency = 0.4
+    s.Parent = parent
+    return s
+end
+
+local function askKey(onSubmit)
     local gui = Instance.new("ScreenGui")
-    gui.Name = "SquidKeyGate"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 1000
-    local ok = pcall(function() gui.Parent = gethui and gethui() or game:GetService("CoreGui") end)
-    if not ok then gui.Parent = lp:WaitForChild("PlayerGui") end
-    local shade = Instance.new("Frame", gui)
-    shade.Size = UDim2.fromScale(1, 1); shade.BackgroundColor3 = Color3.new(0, 0, 0)
-    shade.BackgroundTransparency = 1; shade.BorderSizePixel = 0
-    TweenService:Create(shade, TweenInfo.new(0.25), { BackgroundTransparency = 0.45 }):Play()
-    local panel = Instance.new("Frame", gui)
-    panel.AnchorPoint = Vector2.new(0.5, 0.5); panel.Position = UDim2.fromScale(0.5, 0.5)
-    panel.Size = UDim2.fromOffset(380, 240); panel.BackgroundColor3 = Color3.fromRGB(16, 16, 22); panel.BorderSizePixel = 0
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
-    local stroke = Instance.new("UIStroke", panel)
-    stroke.Color = Color3.fromRGB(255, 72, 120); stroke.Thickness = 1.5; stroke.Transparency = 0.2
-    local function label(txt, y, h, size, font, color)
-        local l = Instance.new("TextLabel", panel)
-        l.Position = UDim2.fromOffset(16, y); l.Size = UDim2.new(1, -32, 0, h)
-        l.BackgroundTransparency = 1; l.Text = txt; l.TextColor3 = color
-        l.Font = font; l.TextSize = size
-        l.TextXAlignment = Enum.TextXAlignment.Left; l.TextYAlignment = Enum.TextYAlignment.Top; l.TextWrapped = true
-        return l
+    gui.Name = "SquidProjectKey"
+    gui.IgnoreGuiInset = true
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.DisplayOrder = 2147483647
+    pcall(function()
+        if gethui then gui.Parent = gethui()
+        elseif syn and syn.protect_gui then syn.protect_gui(gui); gui.Parent = CoreGui
+        else gui.Parent = CoreGui end
+    end)
+    if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+    local dim = Instance.new("Frame")
+    dim.BackgroundColor3 = Color3.new(0, 0, 0)
+    dim.BackgroundTransparency = 1
+    dim.Size = UDim2.fromScale(1, 1)
+    dim.Parent = gui
+
+    local card = Instance.new("Frame")
+    card.AnchorPoint = Vector2.new(0.5, 0.5)
+    card.Position = UDim2.fromScale(0.5, 0.52)
+    card.Size = UDim2.fromOffset(380, 230)
+    card.BackgroundColor3 = CARD
+    card.BackgroundTransparency = 1
+    card.Parent = gui
+    newCorner(10, card)
+    local stroke = newStroke(ACCENT, 1.4, card)
+
+    local title = Instance.new("TextLabel")
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(20, 18)
+    title.Size = UDim2.new(1, -40, 0, 22)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 17
+    title.TextColor3 = TEXT
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "Squid Project"
+    title.TextTransparency = 1
+    title.Parent = card
+
+    local sub = Instance.new("TextLabel")
+    sub.BackgroundTransparency = 1
+    sub.Position = UDim2.fromOffset(20, 42)
+    sub.Size = UDim2.new(1, -40, 0, 16)
+    sub.Font = Enum.Font.Gotham
+    sub.TextSize = 12
+    sub.TextColor3 = MUTED
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Text = "Get your key from the link (copied to clipboard)"
+    sub.TextTransparency = 1
+    sub.Parent = card
+
+    local linkBox = Instance.new("TextLabel")
+    linkBox.Position = UDim2.fromOffset(20, 68)
+    linkBox.Size = UDim2.new(1, -40, 0, 32)
+    linkBox.BackgroundColor3 = BG
+    linkBox.BackgroundTransparency = 1
+    linkBox.Font = Enum.Font.Code
+    linkBox.TextSize = 12
+    linkBox.TextColor3 = ACCENT
+    linkBox.TextXAlignment = Enum.TextXAlignment.Center
+    linkBox.Text = LINK_URL
+    linkBox.TextTransparency = 1
+    linkBox.Parent = card
+    newCorner(6, linkBox)
+
+    local input = Instance.new("TextBox")
+    input.Position = UDim2.fromOffset(20, 112)
+    input.Size = UDim2.new(1, -40, 0, 36)
+    input.BackgroundColor3 = BG
+    input.BackgroundTransparency = 1
+    input.Font = Enum.Font.Gotham
+    input.TextSize = 13
+    input.TextColor3 = TEXT
+    input.PlaceholderText = "Paste key here"
+    input.PlaceholderColor3 = MUTED
+    input.Text = ""
+    input.ClearTextOnFocus = false
+    input.TextXAlignment = Enum.TextXAlignment.Center
+    input.TextTransparency = 1
+    input.Parent = card
+    newCorner(6, input)
+    newStroke(ACCENT, 1, input)
+
+    local status = Instance.new("TextLabel")
+    status.BackgroundTransparency = 1
+    status.Position = UDim2.fromOffset(20, 152)
+    status.Size = UDim2.new(1, -40, 0, 16)
+    status.Font = Enum.Font.Gotham
+    status.TextSize = 11
+    status.TextColor3 = MUTED
+    status.TextXAlignment = Enum.TextXAlignment.Center
+    status.Text = ""
+    status.TextTransparency = 1
+    status.Parent = card
+
+    local submit = Instance.new("TextButton")
+    submit.Position = UDim2.fromOffset(20, 176)
+    submit.Size = UDim2.new(1, -40, 0, 36)
+    submit.BackgroundColor3 = ACCENT
+    submit.BackgroundTransparency = 1
+    submit.Font = Enum.Font.GothamBold
+    submit.TextSize = 13
+    submit.TextColor3 = Color3.new(1, 1, 1)
+    submit.Text = "Submit"
+    submit.TextTransparency = 1
+    submit.AutoButtonColor = false
+    submit.Parent = card
+    newCorner(6, submit)
+
+    pcall(function() setclipboard(LINK_URL) end)
+
+    local fadeIn = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    TweenService:Create(dim, fadeIn, { BackgroundTransparency = 0.45 }):Play()
+    TweenService:Create(card, fadeIn, { BackgroundTransparency = 0 }):Play()
+    for _, obj in ipairs({ title, sub, linkBox, input, submit }) do
+        TweenService:Create(obj, fadeIn, { BackgroundTransparency = obj:IsA("TextLabel") and 1 or 0, TextTransparency = 0 }):Play()
     end
-    label("SQUID PROJECT - KEY REQUIRED", 14, 22, 14, Enum.Font.GothamBlack, Color3.fromRGB(240, 240, 248))
-    label("1. The link has been copied to your clipboard.\n2. Open it, complete the steps, copy the key.\n3. Paste it below and press Submit.", 42, 56, 12, Enum.Font.Gotham, Color3.fromRGB(170, 170, 185))
-    local input = Instance.new("TextBox", panel)
-    input.Position = UDim2.fromOffset(16, 110); input.Size = UDim2.new(1, -32, 0, 34)
-    input.BackgroundColor3 = Color3.fromRGB(28, 28, 38); input.BorderSizePixel = 0
-    input.Text = ""; input.PlaceholderText = "paste your key here"
-    input.PlaceholderColor3 = Color3.fromRGB(110, 110, 130); input.TextColor3 = Color3.fromRGB(240, 240, 248)
-    input.Font = Enum.Font.Code; input.TextSize = 13; input.ClearTextOnFocus = false
-    Instance.new("UICorner", input).CornerRadius = UDim.new(0, 8)
-    local ip = Instance.new("UIPadding", input); ip.PaddingLeft = UDim.new(0, 10); ip.PaddingRight = UDim.new(0, 10)
-    local status = label("waiting for key...", 150, 18, 11, Enum.Font.Gotham, Color3.fromRGB(160, 160, 180))
-    local function mkBtn(text, anchor, posX, color)
-        local b = Instance.new("TextButton", panel)
-        b.AnchorPoint = Vector2.new(anchor, 1); b.Position = UDim2.new(anchor, posX, 1, -16)
-        b.Size = UDim2.fromOffset(150, 34); b.BackgroundColor3 = color
-        b.Text = text; b.TextColor3 = Color3.new(1, 1, 1)
-        b.Font = Enum.Font.GothamBold; b.TextSize = 13; b.AutoButtonColor = true
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-        return b
+    TweenService:Create(status, fadeIn, { TextTransparency = 0 }):Play()
+
+    local closed = false
+    local function close(result)
+        if closed then return end
+        closed = true
+        local fadeOut = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        TweenService:Create(dim, fadeOut, { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(card, fadeOut, { BackgroundTransparency = 1 }):Play()
+        for _, obj in ipairs({ title, sub, linkBox, input, submit, status }) do
+            TweenService:Create(obj, fadeOut, { BackgroundTransparency = 1, TextTransparency = 1 }):Play()
+        end
+        task.wait(0.28)
+        gui:Destroy()
+        onSubmit(result)
     end
-    local copyBtn   = mkBtn("Copy Link Again", 0, 16, Color3.fromRGB(42, 42, 56))
-    local submitBtn = mkBtn("Submit", 1, -16, Color3.fromRGB(255, 72, 120))
-    local function doCopy()
-        pcall(function() setclipboard(LINK_URL) end)
-        pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Squid Project", Text = "Key link copied. Open your browser.", Duration = 6 }) end)
-    end
-    doCopy(); copyBtn.MouseButton1Click:Connect(doCopy)
-    local function tryKey()
-        local k = input.Text
-        status.Text = "checking key..."; status.TextColor3 = Color3.fromRGB(160, 160, 180)
-        submitBtn.AutoButtonColor = false; submitBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 120)
-        task.spawn(function()
-            local ok, reason = validateKey(k)
-            if ok then
-                status.Text = "key accepted, loading script..."; status.TextColor3 = Color3.fromRGB(80, 220, 140)
-                storeKey(k:gsub("%s+", "")); task.wait(0.4); result = k; done = true
-            else
-                status.Text = "rejected: " .. tostring(reason); status.TextColor3 = Color3.fromRGB(255, 90, 110)
-                submitBtn.AutoButtonColor = true; submitBtn.BackgroundColor3 = Color3.fromRGB(255, 72, 120)
-            end
-        end)
-    end
-    submitBtn.MouseButton1Click:Connect(tryKey)
-    input.FocusLost:Connect(function(enter) if enter then tryKey() end end)
-    while not done do task.wait(0.1) end
-    TweenService:Create(panel, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-    TweenService:Create(shade, TweenInfo.new(0.2), { BackgroundTransparency = 1 }):Play()
-    task.wait(0.25); gui:Destroy(); return result
+
+    submit.MouseButton1Click:Connect(function()
+        status.TextColor3 = MUTED
+        status.Text = "Checking..."
+        task.wait()
+        local ok, err = validateKey(input.Text)
+        if ok then
+            local key = trim(input.Text)
+            cacheKey(key)
+            status.TextColor3 = Color3.fromRGB(100, 220, 140)
+            status.Text = "Accepted"
+            task.wait(0.45)
+            close(true)
+        else
+            status.TextColor3 = Color3.fromRGB(255, 90, 110)
+            status.Text = tostring(err or "invalid")
+        end
+    end)
+
+    input.FocusLost:Connect(function(enter)
+        if enter then submit.MouseButton1Click:Fire() end
+    end)
 end
 
-local key = savedKey()
-if key and validateKey(key) then runScript(); return end
-if askKey() then runScript() end
+local cached = savedKey()
+if cached then
+    local ok = select(1, validateKey(cached))
+    if ok then
+        runScript()
+        return
+    end
+    pcall(function() if delfile then delfile(KEY_FILE) end end)
+end
+
+askKey(function(valid)
+    if valid then runScript() end
+end)
