@@ -1,7 +1,7 @@
 -- Squid Project key gate + auto-loader (encrypted payload).
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/loader.lua"))()
 
-local LINK_URL   = "https://link-hub.net/11327754/uM6nAw1G5fzY"
+local LINK_URL   = "LINK_URL   = "https://link-center.net/11327754/kORfjqB6q9fI""
 local KEYS_URL   = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/keys.txt"
 local SCRIPT_URL = "https://raw.githubusercontent.com/jimitlron923932/squid-project-script/main/script.enc"
 local PASSPHRASE = "rainbow-squid-2026-kmk-x9z4q7w2e5r8t1y6u3i0o9p8-aa"
